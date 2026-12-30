@@ -910,7 +910,7 @@ module Shakapacker
       end
 
       def check_rspack_cache_configuration
-        return unless config.rspack?
+        return unless assets_bundler == "rspack"
 
         rspack_major = rspack_major_version
 
@@ -1511,7 +1511,12 @@ module Shakapacker
           config_key_present?(:bundler)
       end
 
+      # Returns nil when SHAKAPACKER_ASSETS_BUNDLER is set but empty. The build then
+      # ignores the variable, but which bundler was meant is unknown, so Doctor reports
+      # the variable itself and skips the checks that depend on the bundler.
       def assets_bundler
+        return nil if empty_assets_bundler_env_override? && !assets_bundler_override_configured?
+
         config.assets_bundler
       end
 
@@ -1786,7 +1791,7 @@ module Shakapacker
               config_relative_path = doctor.config.config_path.relative_path_from(doctor.root_path)
               puts "✓ Configuration file found (#{config_relative_path})"
               if verbose?
-                puts "  Assets bundler: #{doctor.send(:assets_bundler)}"
+                puts "  Assets bundler: #{doctor.send(:assets_bundler) || "unknown (SHAKAPACKER_ASSETS_BUNDLER is empty)"}"
                 puts "  Source path: #{doctor.config.source_path.relative_path_from(doctor.root_path)}"
                 puts "  Public output path: #{doctor.config.public_output_path.relative_path_from(doctor.root_path)}"
               end

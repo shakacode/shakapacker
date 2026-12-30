@@ -956,6 +956,33 @@ describe "Shakapacker::Configuration" do
       $stderr = original
     end
 
+    # These match package/config.ts, where an empty string is falsy and whitespace is not.
+    context "with an empty value" do
+      it "falls back to the config file when SHAKAPACKER_ASSETS_BUNDLER is empty" do
+        ENV["SHAKAPACKER_ASSETS_BUNDLER"] = ""
+        write_config("test:\n  assets_bundler: rspack\n")
+
+        expect(config.assets_bundler).to eq("rspack")
+        expect(config.rspack?).to be true
+        expect(config.webpack?).to be false
+      end
+
+      it "falls back to webpack when the config file has no value either" do
+        ENV["SHAKAPACKER_ASSETS_BUNDLER"] = ""
+        write_config("test:\n  assets_bundler: \"\"\n")
+
+        expect(config.assets_bundler).to eq("webpack")
+        expect(config.webpack?).to be true
+      end
+
+      it "does not treat a whitespace-only SHAKAPACKER_ASSETS_BUNDLER as empty" do
+        ENV["SHAKAPACKER_ASSETS_BUNDLER"] = "  "
+        write_config("test:\n  assets_bundler: rspack\n")
+
+        expect(config.assets_bundler).to eq("  ")
+      end
+    end
+
     context "with only the legacy 'bundler' key" do
       before do
         write_config(<<~YAML)
@@ -986,12 +1013,14 @@ describe "Shakapacker::Configuration" do
         expect(warning).to include("Shakapacker is using 'rspack'")
       end
 
-      it "names the empty override rather than printing an empty bundler name" do
+      it "names the default bundler in the warning when the environment override is empty" do
         ENV["SHAKAPACKER_ASSETS_BUNDLER"] = ""
 
-        warning = capture_stderr { config.assets_bundler }
+        resolved = nil
+        warning = capture_stderr { resolved = config.assets_bundler }
 
-        expect(warning).to include("Shakapacker is using no bundler (SHAKAPACKER_ASSETS_BUNDLER is set but empty)")
+        expect(resolved).to eq("webpack")
+        expect(warning).to include("Shakapacker is using 'webpack'")
         expect(warning).not_to include("Shakapacker is using ''")
       end
 
