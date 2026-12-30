@@ -2629,7 +2629,8 @@ describe Shakapacker::Doctor do
             real_doctor.send(:check_config_file)
             real_doctor.send(:check_javascript_transpiler_dependencies)
 
-            expect(real_config.assets_bundler).to eq("")
+            expect(real_config.assets_bundler).to eq("webpack")
+            expect(real_doctor.send(:assets_bundler)).to be_nil
             expect(real_doctor.issues).to include(match(/SHAKAPACKER_ASSETS_BUNDLER is set but empty/))
             expect(real_doctor.warnings.map { |warning| warning[:message] }).not_to include(match(/Detected a custom hybrid webpack\/Rspack setup/))
           ensure
@@ -2666,8 +2667,8 @@ describe Shakapacker::Doctor do
             )
             real_doctor = described_class.new(real_config, root_path)
 
-            expect(real_config.assets_bundler).to eq("")
-            expect(real_doctor.send(:assets_bundler)).to eq("")
+            expect(real_config.assets_bundler).to eq("webpack")
+            expect(real_doctor.send(:assets_bundler)).to be_nil
             real_doctor.send(:check_config_file)
             real_doctor.send(:check_bundler_dependencies)
             expect(real_doctor.issues).to include(match(/SHAKAPACKER_ASSETS_BUNDLER is set but empty/))

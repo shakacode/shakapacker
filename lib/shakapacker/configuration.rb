@@ -302,7 +302,7 @@ class Shakapacker::Configuration
   #
   # Resolution order:
   # 1. CLI --bundler flag (via bundler_override)
-  # 2. SHAKAPACKER_ASSETS_BUNDLER environment variable
+  # 2. SHAKAPACKER_ASSETS_BUNDLER environment variable, unless it is empty
   # 3. assets_bundler setting in config file (or the bundled default)
   # 4. Defaults to "webpack"
   #
@@ -314,7 +314,9 @@ class Shakapacker::Configuration
     # CLI --bundler flag takes highest precedence
     return @bundler_override if @bundler_override
 
-    resolved = ENV["SHAKAPACKER_ASSETS_BUNDLER"] || fetch(:assets_bundler) || "webpack"
+    # An empty string counts as unset, as it does in package/config.ts. Whitespace
+    # does not, so don't strip it here.
+    resolved = [ENV["SHAKAPACKER_ASSETS_BUNDLER"], fetch(:assets_bundler)].find { |value| value && value != "" } || "webpack"
 
     # The legacy 'bundler' key is never read, so warn that its value is ignored.
     # Only warn once per instance to avoid repeating it on every call, since
@@ -324,10 +326,7 @@ class Shakapacker::Configuration
       @legacy_bundler_key_warned = true
       legacy_value = data[:bundler].to_s.strip
       described_value = legacy_value.empty? ? "empty" : legacy_value
-      # An empty SHAKAPACKER_ASSETS_BUNDLER resolves to an empty string; name that
-      # state rather than printing "using ''". Doctor reports it as its own issue.
-      described_resolved = resolved.to_s.empty? ? "no bundler (SHAKAPACKER_ASSETS_BUNDLER is set but empty)" : "'#{resolved}'"
-      $stderr.puts "⚠️  DEPRECATION WARNING: The 'bundler' configuration option is no longer supported and its value (#{described_value}) is IGNORED. Shakapacker is using #{described_resolved}. Set 'assets_bundler' in your shakapacker.yml instead — it was renamed to avoid confusion with Ruby's Bundler gem manager."
+      $stderr.puts "⚠️  DEPRECATION WARNING: The 'bundler' configuration option is no longer supported and its value (#{described_value}) is IGNORED. Shakapacker is using '#{resolved}'. Set 'assets_bundler' in your shakapacker.yml instead — it was renamed to avoid confusion with Ruby's Bundler gem manager."
     end
 
     resolved
