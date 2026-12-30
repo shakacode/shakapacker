@@ -260,38 +260,9 @@ If you use `jsc.experimental.plugins` to load a Wasm SWC plugin (for example `@s
 
 **Where you configure this differs by bundler.** On webpack, `jsc.experimental.plugins` goes in `config/swc.config.js` like any other option in [Customizing loader options](#customizing-loader-options) above — Shakapacker's webpack SWC rule reads that file and merges it in. On Rspack, it does not: Shakapacker's built-in Rspack rule hard-codes its `builtin:swc-loader` options inline and never reads `config/swc.config.js`. A Wasm plugin placed only in `config/swc.config.js` is silently ignored on the Rspack path — no error, it just never loads.
 
-If you're on Rspack and need `jsc.experimental.plugins`, passing a `module.rules` override straight to `generateRspackConfig()` won't work either — it merges via plain concatenation, so your rule gets added _alongside_ Shakapacker's built-in one instead of replacing it, and the plugin may silently never run. Use [`mergeWithRules`](./node_package_api.md) (re-exported from `shakapacker/rspack`) to merge into the existing rules instead. Shakapacker's built-in Rspack rule set has **two separate rules** — one for `.js`/`.jsx`/`.mjs`, one for `.ts`/`.tsx` — so the override needs an entry matching each `test` regexp you need, or your plugin only applies to whichever one you covered:
+If you're on Rspack and need `jsc.experimental.plugins`, override the options of the built-in rules with `mergeWithRules` in `config/rspack/rspack.config.js`. Passing a `module.rules` override straight to `generateRspackConfig()` won't work: your rule gets added _alongside_ Shakapacker's built-in ones, and the plugin may silently never run. [Customizing SWC on Rspack](./rspack.md#customizing-swc-on-rspack) has the complete recipe, which already uses `jsc.experimental.plugins` as its example, and explains why it needs one entry for each of the two built-in SWC rules.
 
-```javascript
-// config/rspack/rspack.config.js
-const { generateRspackConfig, mergeWithRules } = require("shakapacker/rspack")
-
-const pluginOptions = {
-  use: [
-    {
-      loader: "builtin:swc-loader",
-      options: {
-        jsc: { experimental: { plugins: [["your-plugin-package", {}]] } }
-      }
-    }
-  ]
-}
-
-module.exports = mergeWithRules({
-  module: {
-    rules: { test: "match", use: { loader: "match", options: "merge" } }
-  }
-})(generateRspackConfig(), {
-  module: {
-    rules: [
-      { test: /\.(js|jsx|mjs)$/, ...pluginOptions },
-      { test: /\.(ts|tsx)$/, ...pluginOptions }
-    ]
-  }
-})
-```
-
-That's also where the fix below applies.
+That config is also where the fix below applies.
 
 **Rspack 2.2 upgraded `swc_core` from 76 to 77.** If you're on `assets_bundler: 'rspack'` and upgrade to Rspack 2.2, a Wasm plugin that worked fine on Rspack 2.1.x can start failing with:
 
