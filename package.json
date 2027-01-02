@@ -48,7 +48,7 @@
     "prepublishOnly": "yarn build && yarn type-check"
   },
   "dependencies": {
-    "js-yaml": "^4.1.0",
+    "js-yaml": "^4.3.3",
     "pack-config-diff": "^0.1.0",
     "path-complete-extname": "^1.0.0",
     "webpack-merge": "^5.8.0",
