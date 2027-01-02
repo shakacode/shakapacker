@@ -8,6 +8,47 @@ require "rspec/rails"
 # Add additional requires below this line. Rails is not loaded until this point!
 
 require "capybara/rails"
+require "capybara/selenium/driver_specializations/chrome_driver"
+
+# Workaround for Capybara <= 3.40.0 on Chrome 158+: Chrome rejects origin: "*"
+# in CDP Storage.clearDataForOrigin (teamcapybara/capybara#2865, fixed upstream in #2868).
+if !defined?(CapybaraChromeWildcardOriginWorkaround) &&
+   !Capybara::Selenium::Driver::ChromeDriver.private_method_defined?(:clear_browser_data)
+  module CapybaraChromeWildcardOriginWorkaround
+    def reset!
+      @reset_origin = current_http_origin if @browser
+      super
+    ensure
+      @reset_origin = nil
+    end
+
+    private
+
+      def execute_cdp(cmd, params = {})
+        return super unless cmd == "Storage.clearDataForOrigin" && params[:origin] == "*"
+
+        super
+      rescue Selenium::WebDriver::Error::InvalidArgumentError
+        types = params[:storageTypes].to_s.split(",")
+        super("Network.clearBrowserCookies") if types.delete("cookies")
+        return if types.empty?
+
+        origin = @reset_origin
+        return unless origin
+
+        super(cmd, params.merge(origin: origin, storageTypes: types.join(",")))
+      end
+
+      def current_http_origin
+        origin = Addressable::URI.parse(current_url)&.origin
+        origin if origin&.start_with?("http")
+      rescue Selenium::WebDriver::Error::WebDriverError, Addressable::URI::InvalidURIError
+        nil
+      end
+  end
+
+  Capybara::Selenium::Driver::ChromeDriver.prepend(CapybaraChromeWildcardOriginWorkaround)
+end
 
 SERVER_BUNDLE_PATH = File.expand_path("../public/packs/server-bundle.js", __dir__)
 
