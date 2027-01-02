@@ -100,10 +100,7 @@ function createDevServerConfig(): WebpackDevServerConfig {
   const devServerYamlConfig = {
     ...shakapackerDevServerYamlConfig
   } as DevServerConfig & Record<string, unknown>
-  const liveReload =
-    devServerYamlConfig.live_reload !== undefined
-      ? devServerYamlConfig.live_reload
-      : !devServerYamlConfig.hmr
+  const liveReload = devServerYamlConfig.live_reload ?? true
   delete devServerYamlConfig.live_reload
 
   const config: WebpackDevServerConfig = {

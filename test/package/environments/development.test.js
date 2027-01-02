@@ -56,4 +56,49 @@ describe("Development specific config", () => {
       expect(environmentConfig.output.chunkFilename).toBe("js/[name].chunk.js")
     })
   })
+
+  describe("devServer configuration when WEBPACK_SERVE is true", () => {
+    beforeEach(() => {
+      process.env.RAILS_ENV = "development"
+      process.env.WEBPACK_SERVE = "true"
+    })
+
+    test("defaults liveReload to true with static: false and watch_files when hmr is true", () => {
+      const devServer = require("../../../package/dev_server")
+      devServer.hmr = true
+      devServer.watch_files = ["app/views/**/*"]
+      const environmentConfig = require("../../../package/environments/development")
+
+      expect(environmentConfig.devServer.hot).toBe(true)
+      expect(environmentConfig.devServer.liveReload).toBe(true)
+      expect(environmentConfig.devServer.static).toBe(false)
+      expect(environmentConfig.devServer.watchFiles).toStrictEqual([
+        "app/views/**/*"
+      ])
+    })
+
+    test("defaults liveReload to true with static: false and watch_files when hmr is false", () => {
+      const devServer = require("../../../package/dev_server")
+      devServer.hmr = false
+      devServer.watch_files = ["app/views/**/*"]
+      const environmentConfig = require("../../../package/environments/development")
+
+      expect(environmentConfig.devServer.hot).toBe(false)
+      expect(environmentConfig.devServer.liveReload).toBe(true)
+      expect(environmentConfig.devServer.static).toBe(false)
+      expect(environmentConfig.devServer.watchFiles).toStrictEqual([
+        "app/views/**/*"
+      ])
+    })
+
+    test("preserves explicit live_reload: false in webpack devServer config", () => {
+      const devServer = require("../../../package/dev_server")
+      devServer.hmr = true
+      devServer.live_reload = false
+      const environmentConfig = require("../../../package/environments/development")
+
+      expect(environmentConfig.devServer.hot).toBe(true)
+      expect(environmentConfig.devServer.liveReload).toBe(false)
+    })
+  })
 })

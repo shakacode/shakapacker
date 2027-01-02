@@ -26,27 +26,28 @@ For first-time setup, start with the [installation guide](./installation.md).
 
 Common configuration options with their defaults:
 
-| Option                         | Type    | Default                                 | Description                                                |
-| ------------------------------ | ------- | --------------------------------------- | ---------------------------------------------------------- |
-| `assets_bundler`               | string  | `"webpack"`                             | Bundler to use: `"webpack"` or `"rspack"`                  |
-| `assets_bundler_config_path`   | string  | `"config/webpack"` or `"config/rspack"` | Directory containing bundler config files                  |
-| `javascript_transpiler`        | string  | `"swc"`\*                               | Transpiler: `"swc"`, `"babel"`, or `"esbuild"`             |
-| `source_path`                  | string  | `"app/javascript"`                      | Root directory for JavaScript source files                 |
-| `source_entry_path`            | string  | `"packs"`                               | Subdirectory within `source_path` for entry points         |
-| `nested_entries`               | boolean | `true`                                  | Discover entry points in subdirectories                    |
-| `public_output_path`           | string  | `"packs"`                               | Subdirectory within `public_root_path` for compiled assets |
-| `private_output_path`          | string  | `nil`                                   | Directory for private server-side bundles (e.g., SSR)      |
-| `compile`                      | boolean | env-specific                            | Compile assets on-demand when requests are made            |
-| `cache_manifest`               | boolean | `false` (dev), `true` (prod)            | Cache manifest.json in memory                              |
-| `compiler_strategy`            | string  | `"mtime"` (dev), `"digest"` (prod)      | How to determine if recompilation is needed                |
-| `useContentHash`               | boolean | `false` (dev), `true` (prod)            | Include content hashes in asset filenames                  |
-| `webpack_compile_output`       | boolean | `true`                                  | Show webpack/rspack compilation output                     |
-| `webpack_compile_flags`        | array   | `[]`                                    | Extra webpack/rspack CLI flags for compilation             |
-| `shakapacker_precompile`       | boolean | `true`                                  | Include in `bundle exec rake assets:precompile`            |
-| `ensure_consistent_versioning` | boolean | `true`                                  | Enforce gem/npm version matching                           |
-| `dev_server.host`              | string  | `"localhost"`                           | Development server host                                    |
-| `dev_server.port`              | number  | `3035`                                  | Development server port                                    |
-| `dev_server.hmr`               | boolean | `false`                                 | Enable Hot Module Replacement                              |
+| Option                         | Type    | Default                                 | Description                                                 |
+| ------------------------------ | ------- | --------------------------------------- | ----------------------------------------------------------- |
+| `assets_bundler`               | string  | `"webpack"`                             | Bundler to use: `"webpack"` or `"rspack"`                   |
+| `assets_bundler_config_path`   | string  | `"config/webpack"` or `"config/rspack"` | Directory containing bundler config files                   |
+| `javascript_transpiler`        | string  | `"swc"`\*                               | Transpiler: `"swc"`, `"babel"`, or `"esbuild"`              |
+| `source_path`                  | string  | `"app/javascript"`                      | Root directory for JavaScript source files                  |
+| `source_entry_path`            | string  | `"packs"`                               | Subdirectory within `source_path` for entry points          |
+| `nested_entries`               | boolean | `true`                                  | Discover entry points in subdirectories                     |
+| `public_output_path`           | string  | `"packs"`                               | Subdirectory within `public_root_path` for compiled assets  |
+| `private_output_path`          | string  | `nil`                                   | Directory for private server-side bundles (e.g., SSR)       |
+| `compile`                      | boolean | env-specific                            | Compile assets on-demand when requests are made             |
+| `cache_manifest`               | boolean | `false` (dev), `true` (prod)            | Cache manifest.json in memory                               |
+| `compiler_strategy`            | string  | `"mtime"` (dev), `"digest"` (prod)      | How to determine if recompilation is needed                 |
+| `useContentHash`               | boolean | `false` (dev), `true` (prod)            | Include content hashes in asset filenames                   |
+| `webpack_compile_output`       | boolean | `true`                                  | Show webpack/rspack compilation output                      |
+| `webpack_compile_flags`        | array   | `[]`                                    | Extra webpack/rspack CLI flags for compilation              |
+| `shakapacker_precompile`       | boolean | `true`                                  | Include in `bundle exec rake assets:precompile`             |
+| `ensure_consistent_versioning` | boolean | `true`                                  | Enforce gem/npm version matching                            |
+| `dev_server.host`              | string  | `"localhost"`                           | Development server host                                     |
+| `dev_server.port`              | number  | `3035`                                  | Development server port                                     |
+| `dev_server.hmr`               | boolean | `false`                                 | Enable Hot Module Replacement                               |
+| `dev_server.live_reload`       | boolean | `true`                                  | Reload browser on watched file changes (independent of HMR) |
 
 For detailed explanations, examples, and additional options, see the sections below.
 
@@ -427,8 +428,9 @@ dev_server:
   # Hot Module Replacement
   hmr: false
 
-  # Live reload (alternative to HMR)
-  # live_reload: true
+  # Live reload for static/watch_files changes (and rebuilds when hmr is false)
+  # Defaults to true independently of hmr. Uncomment to disable.
+  # live_reload: false
 
   # Inline CSS with HMR (requires style-loader)
   inline_css: true
@@ -456,18 +458,22 @@ dev_server:
   # headers:
   #   "Access-Control-Allow-Origin": "*"
 
-  # Static file serving
-  static:
-    watch:
-      ignored: "**/node_modules/**"
+  # Watch additional non-bundle files (e.g., Rails views) for full page reloads
+  # watch_files:
+  #   - "app/views/**/*"
+
+  # Static file serving (defaults to false; Rails serves public/)
+  # static: false
 ```
 
 **Key Options:**
 
 - **hmr:** Hot Module Replacement updates modules without full reload. Requires additional setup.
+- **live_reload:** Defaults to `true` independently of `hmr`. Triggers a full page reload when files matched by `watch_files` (such as ERB templates) or `static` change, and on bundle rebuilds when `hmr` is `false`. When `hmr` is `true`, bundle updates still use HMR rather than a full page reload. Set `live_reload: false` to disable automatic page reloads.
 - **inline_css:** With HMR, CSS is delivered via JavaScript. Set to `false` to use `<link>` tags.
 - **overlay:** Shows errors/warnings in browser overlay. Helpful for development.
 - **allowed_hosts:** Protects against DNS rebinding attacks. Use `"all"` to disable (not recommended).
+- **static:** Defaults to `false` because Rails serves `public/`. Existing apps with an older pre-[#1032](https://github.com/shakacode/shakapacker/pull/1032) `static.watch` block watching `public/` (including `manifest.json`) can trigger unintended full page reloads when `live_reload` is `true`; remove that `static` block or set `live_reload: false`.
 
 ### Development Workflows
 
