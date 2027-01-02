@@ -10,6 +10,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Changed `dev_server.live_reload` to default to `true` independently of `hmr`.** [PR #1324](https://github.com/shakacode/shakapacker/pull/1324) by [justin808](https://github.com/justin808). Enabling HMR no longer implicitly disables `liveReload`, so `watch_files` (such as ERB templates) triggers full page reloads out of the box while bundle updates continue using HMR. Explicit `live_reload: false` and `live_reload: true` settings remain respected across both webpack and Rspack. **Upgrade note:** existing apps that still carry a pre-[#1032](https://github.com/shakacode/shakapacker/pull/1032) `dev_server.static` block watching `public/` (including `manifest.json`) may now see unintended full page reloads on rebuilds; either remove that `static` block per [#1032](https://github.com/shakacode/shakapacker/pull/1032) (since `static` defaults to `false` and Rails serves `public/`) or explicitly set `live_reload: false`. Fixes [#1315](https://github.com/shakacode/shakapacker/issues/1315).
+
 ### Fixed
 
 - **Fixed the legacy `bundler:` deprecation warning repeating on every call.** It now prints once per configuration instance. [PR #1304](https://github.com/shakacode/shakapacker/pull/1304) by [justin808](https://github.com/justin808).

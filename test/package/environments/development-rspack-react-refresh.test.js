@@ -7,7 +7,8 @@ const loadRspackDevelopmentConfig = (
   reactRefreshModule = {
     ReactRefreshRspackPlugin: function ReactRefreshRspackPlugin() {}
   },
-  webpackServe = "true"
+  webpackServe = "true",
+  devServerOverrides = null
 ) => {
   jest.resetModules()
   resetEnv()
@@ -15,6 +16,11 @@ const loadRspackDevelopmentConfig = (
   process.env.NODE_ENV = "development"
   process.env.SHAKAPACKER_ASSETS_BUNDLER = "rspack"
   if (webpackServe !== null) process.env.WEBPACK_SERVE = webpackServe
+
+  if (devServerOverrides) {
+    const devServer = require("../../../package/dev_server")
+    Object.assign(devServer, devServerOverrides)
+  }
 
   jest.doMock("../../../package/utils/helpers", () => {
     const original = jest.requireActual("../../../package/utils/helpers")
@@ -141,6 +147,9 @@ describe("Rspack React refresh development config", () => {
     const environmentConfig = loadRspackDevelopmentConfig()
 
     expect(environmentConfig.devServer).toBeDefined()
+    expect(environmentConfig.devServer.hot).toBe(true)
+    expect(environmentConfig.devServer.liveReload).toBe(true)
+    expect(environmentConfig.devServer.static).toBe(false)
     expect(environmentConfig.lazyCompilation).toBe(false)
     expect(environmentConfig.devServer.devMiddleware.writeToDisk).toStrictEqual(
       expect.any(Function)
@@ -148,6 +157,50 @@ describe("Rspack React refresh development config", () => {
     const { writeToDisk } = environmentConfig.devServer.devMiddleware
     expect(writeToDisk("/packs/app.hot-update.js")).toBe(false)
     expect(writeToDisk("/packs/app.js")).toBe(true)
+  })
+
+  test("preserves watch_files and static: false with liveReload: true in rspack devServer when hmr is true", () => {
+    const environmentConfig = loadRspackDevelopmentConfig(undefined, "true", {
+      hmr: true,
+      watch_files: ["app/views/**/*"]
+    })
+
+    expect(environmentConfig.devServer.hot).toBe(true)
+    expect(environmentConfig.devServer.liveReload).toBe(true)
+    expect(environmentConfig.devServer.static).toBe(false)
+    expect(environmentConfig.devServer.watchFiles).toStrictEqual([
+      "app/views/**/*"
+    ])
+    expect(environmentConfig.devServer.devMiddleware.writeToDisk).toStrictEqual(
+      expect.any(Function)
+    )
+  })
+
+  test("preserves watch_files and static: false with liveReload: true in rspack devServer when hmr is false", () => {
+    const environmentConfig = loadRspackDevelopmentConfig(undefined, "true", {
+      hmr: false,
+      watch_files: ["app/views/**/*"]
+    })
+
+    expect(environmentConfig.devServer.hot).toBe(false)
+    expect(environmentConfig.devServer.liveReload).toBe(true)
+    expect(environmentConfig.devServer.static).toBe(false)
+    expect(environmentConfig.devServer.watchFiles).toStrictEqual([
+      "app/views/**/*"
+    ])
+    expect(environmentConfig.devServer.devMiddleware.writeToDisk).toStrictEqual(
+      expect.any(Function)
+    )
+  })
+
+  test("preserves explicit live_reload: false in rspack devServer config", () => {
+    const environmentConfig = loadRspackDevelopmentConfig(undefined, "true", {
+      hmr: true,
+      live_reload: false
+    })
+
+    expect(environmentConfig.devServer.hot).toBe(true)
+    expect(environmentConfig.devServer.liveReload).toBe(false)
   })
 
   test("sets lazyCompilation false when webpack dev server is not running", () => {

@@ -149,12 +149,135 @@ describe("webpackDevServerConfig", () => {
     expect(config.hmr).toBeUndefined()
   })
 
-  test("defaults liveReload to inverse of hmr", () => {
+  test("defaults liveReload to true when hmr is true", () => {
     const createDevServerConfig = require("../../package/webpackDevServerConfig")
     const config = createDevServerConfig()
 
-    // Test app has hmr: true, so liveReload should default to false
+    // Test app has hmr: true; liveReload should default to true independently of hmr
+    expect(config.hot).toBe(true)
+    expect(config.liveReload).toBe(true)
+    expect(config.live_reload).toBeUndefined()
+  })
+
+  test("defaults liveReload to true when hmr is false", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = false
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe(false)
+    expect(config.liveReload).toBe(true)
+  })
+
+  test("defaults liveReload to true when hmr is 'only'", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = "only"
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe("only")
+    expect(config.liveReload).toBe(true)
+  })
+
+  test("defaults liveReload to true when hmr is unset", () => {
+    const devServer = require("../../package/dev_server")
+    delete devServer.hmr
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBeUndefined()
+    expect(config.liveReload).toBe(true)
+  })
+
+  test("preserves explicit live_reload: false when hmr is true", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = true
+    devServer.live_reload = false
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe(true)
     expect(config.liveReload).toBe(false)
+    expect(config.live_reload).toBeUndefined()
+  })
+
+  test("preserves explicit live_reload: false when hmr is false", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = false
+    devServer.live_reload = false
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe(false)
+    expect(config.liveReload).toBe(false)
+  })
+
+  test("preserves explicit live_reload: true when hmr is true", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = true
+    devServer.live_reload = true
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe(true)
+    expect(config.liveReload).toBe(true)
+  })
+
+  test("preserves explicit live_reload: true when hmr is false", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = false
+    devServer.live_reload = true
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe(false)
+    expect(config.liveReload).toBe(true)
+  })
+
+  test("treats live_reload: null (YAML ~) as unset, defaulting to true", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.live_reload = null
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.liveReload).toBe(true)
+  })
+
+  test("maps watch_files with liveReload: true and static: false when hmr is true", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = true
+    devServer.watch_files = ["app/views/**/*"]
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe(true)
+    expect(config.liveReload).toBe(true)
+    expect(config.static).toBe(false)
+    expect(config.watchFiles).toStrictEqual(["app/views/**/*"])
+    expect(config.watch_files).toBeUndefined()
+  })
+
+  test("maps watch_files with liveReload: true and static: false when hmr is false", () => {
+    const devServer = require("../../package/dev_server")
+    devServer.hmr = false
+    devServer.watch_files = ["app/views/**/*"]
+
+    const createDevServerConfig = require("../../package/webpackDevServerConfig")
+    const config = createDevServerConfig()
+
+    expect(config.hot).toBe(false)
+    expect(config.liveReload).toBe(true)
+    expect(config.static).toBe(false)
+    expect(config.watchFiles).toStrictEqual(["app/views/**/*"])
   })
 
   test("maps snake_case YAML keys to camelCase webpack-dev-server keys", () => {

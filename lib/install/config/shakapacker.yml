@@ -153,8 +153,9 @@ development:
     #
     # mini-css-extract-plugin is a required dependency in both cases.
     inline_css: true
-    # Defaults to the inverse of hmr. Uncomment to manually set this.
-    # live_reload: true
+    # Reloads the page when static or watch_files paths change (and on rebuilds when hmr is false).
+    # Defaults to true independently of hmr. Uncomment to disable live reload.
+    # live_reload: false
     client:
       # Should we show a full-screen overlay in the browser when there are compiler errors or warnings?
       overlay: true
