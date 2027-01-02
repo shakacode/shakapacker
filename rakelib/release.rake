@@ -62,7 +62,7 @@ def ensure_release_branch!(gem_root:, dry_run: false)
     "Releases must be run from the #{RELEASE_BRANCH} branch, but HEAD is detached. " \
     "Check out #{RELEASE_BRANCH} and retry."
   else
-    "Releases must be run from the #{RELEASE_BRANCH} branch, not #{branch.inspect}. " \
+    "Releases must be run from the #{RELEASE_BRANCH} branch, not \"#{branch}\". " \
     "Check out #{RELEASE_BRANCH} and retry."
   end
 
