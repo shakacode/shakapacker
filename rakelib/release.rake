@@ -11,6 +11,7 @@ require "json"
 require "securerandom"
 
 GITHUB_REPO_SLUG_PATTERN = /\A[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\z/ unless defined?(GITHUB_REPO_SLUG_PATTERN)
+RELEASE_BRANCH = "main" unless defined?(RELEASE_BRANCH)
 
 # A release-gating result only counts as green when it finished successfully.
 CI_PASSING_CONCLUSIONS = %w[success].freeze unless defined?(CI_PASSING_CONCLUSIONS)
@@ -36,6 +37,40 @@ end
 
 def ensure_clean_worktree!
   Shakapacker::Utils::Misc.uncommitted_changes?(AbortingMessageHandler.new)
+end
+
+def current_git_branch(gem_root)
+  begin
+    output, status = Open3.capture2e("git", "-C", gem_root, "rev-parse", "--abbrev-ref", "HEAD")
+  rescue Errno::ENOENT
+    abort "❌ git is not installed or not available on PATH. Install git and retry."
+  end
+
+  branch = output.to_s.dup.force_encoding(Encoding::UTF_8).scrub.strip
+  unless status.success? && !branch.empty?
+    abort "❌ Unable to determine current git branch for release.\n\n#{branch}"
+  end
+
+  branch
+end
+
+def ensure_release_branch!(gem_root:, expected_branch: RELEASE_BRANCH, dry_run: false)
+  branch = current_git_branch(gem_root)
+  return if branch == expected_branch
+
+  reason = if branch == "HEAD"
+    "Releases must be run from the #{expected_branch} branch, but HEAD is detached. " \
+    "Check out #{expected_branch} and retry."
+  else
+    "Releases must be run from the #{expected_branch} branch, not #{branch.inspect}. " \
+    "Check out #{expected_branch} and retry."
+  end
+
+  if dry_run
+    puts "DRY RUN: Release would be blocked: #{reason}"
+  else
+    abort "❌ #{reason}"
+  end
 end
 
 def github_repo_slug(gem_root)
@@ -454,9 +489,16 @@ def handle_ci_status_violation!(message:, allow_override:, dry_run:)
 end
 
 def release_head_sha(gem_root)
-  output, status = Open3.capture2e("git", "-C", gem_root, "rev-parse", "HEAD")
+  begin
+    output, status = Open3.capture2e("git", "-C", gem_root, "rev-parse", "HEAD")
+  rescue Errno::ENOENT
+    abort "❌ git is not installed or not available on PATH. Install git and retry."
+  end
+
   output = output.strip
-  abort "❌ Unable to determine HEAD commit for CI status validation.\n\n#{output}" unless status.success?
+  unless status.success? && !output.empty?
+    abort "❌ Unable to determine HEAD commit for CI status validation.\n\n#{output}"
+  end
 
   output
 end
@@ -478,6 +520,10 @@ def fetch_gh_jsonl(api_path, jq_filter)
   end
 
   rows = output.lines.reject { |line| line.strip.empty? }.map { |line| JSON.parse(line) }
+  unless rows.all? { |row| row.is_a?(Hash) }
+    return [nil, "Unexpected response format from gh: expected JSON objects."]
+  end
+
   [rows, nil]
 rescue JSON::ParserError => e
   [nil, "Failed to parse response from gh: #{e.message}"]
@@ -485,12 +531,20 @@ end
 
 def fetch_main_push_workflow_runs(repo_slug:, commit_sha:)
   rows, error = fetch_gh_jsonl(
-    "repos/#{repo_slug}/actions/runs?head_sha=#{commit_sha}&event=push&branch=main&per_page=100",
+    "repos/#{repo_slug}/actions/runs?head_sha=#{commit_sha}&event=push&branch=#{RELEASE_BRANCH}&per_page=100",
     ".workflow_runs[]"
   )
   return [nil, error] if error
 
-  normalized_runs = rows.map do |run|
+  # Re-verify head_sha, event, and branch client-side so runs from another commit,
+  # non-push event, or non-release branch can never satisfy the current-head CI gate.
+  matching_rows = rows.select do |run|
+    run["head_sha"].to_s == commit_sha &&
+      run["event"].to_s == "push" &&
+      run["head_branch"].to_s == RELEASE_BRANCH
+  end
+
+  normalized_runs = matching_rows.map do |run|
     {
       id: run["id"].to_i,
       name: run["name"].to_s,
@@ -1030,8 +1084,9 @@ def perform_release(
   allow_ci_status_override: false,
   fetch_tags_for_policy: true
 )
-  ensure_clean_worktree! if check_uncommitted
   gem_root = File.expand_path("..", __dir__)
+  ensure_clean_worktree! if check_uncommitted
+  ensure_release_branch!(gem_root: gem_root, dry_run: dry_run)
   # This is filled inside the release checkout block and used for the post-release GitHub sync.
   released_gem_version = nil
   released_npm_version = nil
@@ -1261,6 +1316,9 @@ Arguments:
 4th argument: Override the CI status gate by passing 'true'.
               Equivalent to setting RELEASE_CI_STATUS_OVERRIDE=true.
 
+Live releases must run from a clean `main` checkout; the task aborts if HEAD
+is on another branch or detached.
+
 The release aborts unless GitHub CI is green for the commit being released.
 Use the CI override only for known-unrelated failures (for example an upstream
 registry outage), never to paper over a real regression.
@@ -1282,6 +1340,7 @@ task :release, %i[gem_version dry_run override_version_policy override_ci_status
   requested_version = args_hash[:gem_version].to_s.strip
   if requested_version.empty? && !is_dry_run
     gem_root = File.expand_path("..", __dir__)
+    ensure_release_branch!(gem_root: gem_root, dry_run: false)
     requested_version = resolve_implicit_release_version(gem_root: gem_root, dry_run: false)
   end
 

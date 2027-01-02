@@ -16,7 +16,7 @@ RSpec.describe "release rake helpers" do
       expect do
         load File.expand_path("../../rakelib/release.rake", __dir__)
       end.not_to output(
-        /GITHUB_REPO_SLUG_PATTERN|CI_PASSING_CONCLUSIONS|CONDITIONAL_MAIN_PUSH_WORKFLOWS|REQUIRED_RELEASE_NODE_BINARIES|AbortingMessageHandler/
+        /GITHUB_REPO_SLUG_PATTERN|RELEASE_BRANCH|CI_PASSING_CONCLUSIONS|CONDITIONAL_MAIN_PUSH_WORKFLOWS|REQUIRED_RELEASE_NODE_BINARIES|AbortingMessageHandler/
       ).to_stderr
     ensure
       $VERBOSE = previous_verbose
@@ -32,6 +32,154 @@ RSpec.describe "release rake helpers" do
       expect do
         expect { ensure_clean_worktree! }.to raise_error(SystemExit)
       end.to output("❌ You have uncommitted code\n").to_stderr
+    end
+  end
+
+  describe "#ensure_release_branch!" do
+    def stub_current_branch(output, success: true)
+      status = double("status", success?: success)
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", "/repo", "rev-parse", "--abbrev-ref", "HEAD")
+        .and_return([output, status])
+    end
+
+    it "passes when checked out on main" do
+      stub_current_branch("main\n")
+
+      expect { ensure_release_branch!(gem_root: "/repo") }.not_to raise_error
+    end
+
+    it "aborts naming the branch when checked out on a non-main branch" do
+      stub_current_branch("feature/release-check\n")
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo") }.to raise_error(SystemExit)
+      end.to output(
+        /Releases must be run from the main branch, not "feature\/release-check"\. Check out main and retry\./
+      ).to_stderr
+    end
+
+    it "aborts with a detached-HEAD message when HEAD is detached" do
+      stub_current_branch("HEAD\n")
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo") }.to raise_error(SystemExit)
+      end.to output(
+        /Releases must be run from the main branch, but HEAD is detached\. Check out main and retry\./
+      ).to_stderr
+    end
+
+    it "reports a non-ASCII branch name cleanly even when Open3 tags output as US-ASCII" do
+      branch = (+"feature/em-dash—test\n").force_encoding(Encoding::US_ASCII)
+      stub_current_branch(branch)
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo") }.to raise_error(SystemExit)
+      end.to output(/not "feature\/em-dash—test"/).to_stderr
+    end
+
+    it "fails closed when git cannot determine the current branch" do
+      stub_current_branch("fatal: not a git repository\n", success: false)
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo") }.to raise_error(SystemExit)
+      end.to output(/Unable to determine current git branch for release.*not a git repository/m).to_stderr
+    end
+
+    it "fails closed during a dry run when git cannot determine the current branch" do
+      stub_current_branch("fatal: not a git repository\n", success: false)
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo", dry_run: true) }.to raise_error(SystemExit)
+      end.to output(/Unable to determine current git branch for release/m).to_stderr
+    end
+
+    it "fails closed when git returns an empty branch name" do
+      stub_current_branch("\n")
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo") }.to raise_error(SystemExit)
+      end.to output(/Unable to determine current git branch for release/).to_stderr
+    end
+
+    it "fails closed when git is not installed" do
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", "/repo", "rev-parse", "--abbrev-ref", "HEAD")
+        .and_raise(Errno::ENOENT)
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo") }.to raise_error(SystemExit)
+      end.to output(/git is not installed or not available on PATH/).to_stderr
+    end
+
+    it "reports instead of aborting during a dry run when on a non-main branch" do
+      stub_current_branch("feature/rehearsal\n")
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo", dry_run: true) }.not_to raise_error
+      end.to output(
+        /DRY RUN: Release would be blocked: Releases must be run from the main branch, not "feature\/rehearsal"/
+      ).to_stdout
+    end
+
+    it "reports instead of aborting during a dry run when HEAD is detached" do
+      stub_current_branch("HEAD\n")
+
+      expect do
+        expect { ensure_release_branch!(gem_root: "/repo", dry_run: true) }.not_to raise_error
+      end.to output(
+        /DRY RUN: Release would be blocked: Releases must be run from the main branch, but HEAD is detached/
+      ).to_stdout
+    end
+
+    context "against a real git repository" do
+      def run_git!(*args)
+        output, status = Open3.capture2e("git", *args)
+        raise "git #{args.join(' ')} failed:\n#{output}" unless status.success?
+
+        output
+      end
+
+      def build_repo(sandbox)
+        repo = File.join(sandbox, "repo")
+        run_git!("init", "--quiet", "--initial-branch=main", repo)
+        run_git!("-C", repo, "config", "user.email", "release@example.com")
+        run_git!("-C", repo, "config", "user.name", "Release Bot")
+        File.write(File.join(repo, "README.md"), "release test\n")
+        run_git!("-C", repo, "add", "README.md")
+        run_git!("-C", repo, "commit", "--quiet", "-m", "Initial commit")
+        repo
+      end
+
+      it "passes when the repository is checked out on main" do
+        Dir.mktmpdir("shakapacker-release-branch-spec") do |sandbox|
+          repo = build_repo(sandbox)
+
+          expect { ensure_release_branch!(gem_root: repo) }.not_to raise_error
+        end
+      end
+
+      it "aborts when the repository is checked out on a feature branch" do
+        Dir.mktmpdir("shakapacker-release-branch-spec") do |sandbox|
+          repo = build_repo(sandbox)
+          run_git!("-C", repo, "checkout", "--quiet", "-b", "feature/not-main")
+
+          expect do
+            expect { ensure_release_branch!(gem_root: repo) }.to raise_error(SystemExit)
+          end.to output(/Releases must be run from the main branch, not "feature\/not-main"/).to_stderr
+        end
+      end
+
+      it "aborts when the repository is in a detached HEAD state" do
+        Dir.mktmpdir("shakapacker-release-branch-spec") do |sandbox|
+          repo = build_repo(sandbox)
+          run_git!("-C", repo, "checkout", "--quiet", "--detach", "HEAD")
+
+          expect do
+            expect { ensure_release_branch!(gem_root: repo) }.to raise_error(SystemExit)
+          end.to output(/Releases must be run from the main branch, but HEAD is detached/).to_stderr
+        end
+      end
     end
   end
 
@@ -940,9 +1088,84 @@ RSpec.describe "release rake helpers" do
   end
 
   describe "#perform_release" do
+    it "aborts before node, auth, pull, or version bump steps when not on the main branch" do
+      gem_root = File.expand_path("../..", __dir__)
+      allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:verify_node_modules!)
+      allow(self).to receive(:verify_npm_auth)
+      allow(self).to receive(:verify_gh_auth)
+      allow(self).to receive(:with_release_checkout)
+      allow(Shakapacker::Utils::Misc).to receive(:sh_in_dir)
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", gem_root, "rev-parse", "--abbrev-ref", "HEAD")
+        .and_return(["feature/wrong-branch\n", double("status", success?: true)])
+
+      expect do
+        expect do
+          perform_release(gem_version: "10.4.0", dry_run: false)
+        end.to raise_error(SystemExit) { |error| expect(error.status).not_to eq(0) }
+      end.to output(/Releases must be run from the main branch, not "feature\/wrong-branch"/).to_stderr
+
+      expect(self).not_to have_received(:verify_node_modules!)
+      expect(self).not_to have_received(:verify_npm_auth)
+      expect(self).not_to have_received(:verify_gh_auth)
+      expect(self).not_to have_received(:with_release_checkout)
+      expect(Shakapacker::Utils::Misc).not_to have_received(:sh_in_dir)
+    end
+
+    it "aborts before node, auth, pull, or version bump steps when HEAD is detached" do
+      gem_root = File.expand_path("../..", __dir__)
+      allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:verify_node_modules!)
+      allow(self).to receive(:verify_npm_auth)
+      allow(self).to receive(:verify_gh_auth)
+      allow(self).to receive(:with_release_checkout)
+      allow(Shakapacker::Utils::Misc).to receive(:sh_in_dir)
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", gem_root, "rev-parse", "--abbrev-ref", "HEAD")
+        .and_return(["HEAD\n", double("status", success?: true)])
+
+      expect do
+        expect do
+          perform_release(gem_version: "10.4.0", dry_run: false)
+        end.to raise_error(SystemExit) { |error| expect(error.status).not_to eq(0) }
+      end.to output(/Releases must be run from the main branch, but HEAD is detached/).to_stderr
+
+      expect(self).not_to have_received(:verify_node_modules!)
+      expect(self).not_to have_received(:verify_npm_auth)
+      expect(self).not_to have_received(:verify_gh_auth)
+      expect(self).not_to have_received(:with_release_checkout)
+      expect(Shakapacker::Utils::Misc).not_to have_received(:sh_in_dir)
+    end
+
+    it "reports a branch violation during a dry run before creating the temporary worktree" do
+      gem_root = File.expand_path("../..", __dir__)
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", gem_root, "rev-parse", "--abbrev-ref", "HEAD")
+        .and_return(["feature/rehearsal\n", double("status", success?: true)])
+      allow(self).to receive(:with_release_checkout).and_yield("/refreshed")
+      allow(self).to receive(:validate_release_ci_status!)
+      allow(self).to receive(:target_gem_version).and_return("10.4.0")
+      allow(self).to receive(:warn_changelog_missing)
+      allow(self).to receive(:validate_release_version_policy!)
+      allow(self).to receive(:refresh_release_root_lockfile)
+      allow(self).to receive(:refresh_spec_dummy_lockfiles)
+      allow(self).to receive(:current_gem_version).with("/refreshed").and_return("10.4.0")
+      allow(self).to receive(:bump_supplemental_core_dep)
+      allow(self).to receive(:extract_changelog_section).and_return("release notes")
+      allow(Shakapacker::Utils::Misc).to receive(:sh_in_dir)
+
+      expect do
+        perform_release(gem_version: "10.4.0", dry_run: true, check_uncommitted: false)
+      end.to output(/DRY RUN: Release would be blocked: Releases must be run from the main branch, not "feature\/rehearsal"/).to_stdout
+
+      expect(self).to have_received(:with_release_checkout).with(gem_root: gem_root, dry_run: true)
+    end
+
     it "aborts before the version bump, commit, tag, or push when node_modules is missing" do
       gem_root = File.expand_path("../..", __dir__)
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:verify_npm_auth)
       allow(self).to receive(:verify_gh_auth)
       allow(self).to receive(:with_release_checkout)
@@ -966,6 +1189,7 @@ RSpec.describe "release rake helpers" do
     it "re-verifies node dependencies after the rebase, before the version bump" do
       gem_root = File.expand_path("../..", __dir__)
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:verify_npm_auth)
       allow(self).to receive(:verify_gh_auth)
       allow(self).to receive(:with_release_checkout).and_yield("/release")
@@ -985,6 +1209,7 @@ RSpec.describe "release rake helpers" do
     end
 
     it "does not re-verify node dependencies inside the dry-run scratch worktree" do
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/refreshed")
       allow(self).to receive(:validate_release_ci_status!)
       allow(self).to receive(:verify_node_modules!)
@@ -1009,6 +1234,7 @@ RSpec.describe "release rake helpers" do
 
     it "does not print a publication summary when GitHub auth fails during preflight" do
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:verify_node_modules!)
       allow(self).to receive(:verify_npm_auth)
       allow(self).to receive(:verify_gh_auth).and_raise(SystemExit.new(1))
@@ -1022,6 +1248,7 @@ RSpec.describe "release rake helpers" do
 
     it "prints the release summary and recovery command before re-raising a post-publish GitHub auth failure" do
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/release")
       allow(self).to receive(:verify_node_modules!)
       allow(self).to receive(:verify_npm_auth)
@@ -1051,6 +1278,7 @@ RSpec.describe "release rake helpers" do
 
     it "prints the release summary and recovery command before re-raising a post-publish StandardError" do
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/release")
       allow(self).to receive(:verify_node_modules!)
       allow(self).to receive(:verify_npm_auth)
@@ -1079,6 +1307,7 @@ RSpec.describe "release rake helpers" do
 
     it "does not label a successful post-publish SystemExit as a partial release" do
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/release")
       allow(self).to receive(:verify_node_modules!)
       allow(self).to receive(:verify_npm_auth)
@@ -1105,6 +1334,7 @@ RSpec.describe "release rake helpers" do
 
     it "resolves an implicit dry-run version from the refreshed release checkout" do
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/refreshed")
       allow(self).to receive(:validate_release_ci_status!)
       allow(self).to receive(:extract_latest_changelog_version)
@@ -1121,6 +1351,7 @@ RSpec.describe "release rake helpers" do
     end
 
     it "preserves the refreshed checkout changelog result in the dry-run summary" do
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/refreshed")
       allow(self).to receive(:validate_release_ci_status!)
       allow(self).to receive(:target_gem_version).and_return("10.4.0")
@@ -1147,6 +1378,7 @@ RSpec.describe "release rake helpers" do
     it "bumps the root package.json itself on the dry-run path, before publish-packages.sh runs" do
       root_bump_command = "npm version 10.4.0 --no-git-tag-version --allow-same-version --workspaces=false"
       commands = []
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/refreshed")
       allow(self).to receive(:validate_release_ci_status!)
       allow(self).to receive(:target_gem_version).and_return("10.4.0")
@@ -1169,6 +1401,7 @@ RSpec.describe "release rake helpers" do
 
     it "leaves the root package.json bump to release-it on the live path" do
       allow(self).to receive(:ensure_clean_worktree!)
+      allow(self).to receive(:ensure_release_branch!)
       allow(self).to receive(:with_release_checkout).and_yield("/release")
       allow(self).to receive(:verify_node_modules!)
       allow(self).to receive(:verify_npm_auth)
@@ -1190,6 +1423,29 @@ RSpec.describe "release rake helpers" do
       # A second bump on the live path would re-run `npm version` after release-it already
       # committed the bump, dirtying the tagged tree.
       expect(Shakapacker::Utils::Misc).not_to have_received(:sh_in_dir).with("/release", /--workspaces=false/)
+    end
+  end
+
+  describe "release rake task" do
+    after do
+      Rake::Task["release"].reenable
+    end
+
+    it "aborts on a non-main branch before prompting to confirm an implicit changelog version" do
+      gem_root = File.expand_path("../..", __dir__)
+      main_object = TOPLEVEL_BINDING.receiver
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", gem_root, "rev-parse", "--abbrev-ref", "HEAD")
+        .and_return(["feature/wrong-branch\n", double("status", success?: true)])
+      allow(main_object).to receive(:resolve_implicit_release_version)
+      allow(main_object).to receive(:perform_release)
+
+      expect do
+        expect { Rake::Task["release"].invoke }.to raise_error(SystemExit)
+      end.to output(/Releases must be run from the main branch, not "feature\/wrong-branch"/).to_stderr
+
+      expect(main_object).not_to have_received(:resolve_implicit_release_version)
+      expect(main_object).not_to have_received(:perform_release)
     end
   end
 
@@ -1353,6 +1609,28 @@ RSpec.describe "release rake helpers" do
       expect(fetch_gh_jsonl("repos/example/actions/runs", ".workflow_runs[]"))
         .to eq([[{ "id" => 1 }], nil])
     end
+
+    it "returns an error when gh outputs invalid JSON" do
+      status = double("status", success?: true)
+      command = ["gh", "api", "--paginate", "--jq", ".workflow_runs[]", "repos/example/actions/runs"]
+      allow(Open3).to receive(:capture3).with(*command).and_return(["not-json\n", "", status])
+
+      rows, error = fetch_gh_jsonl("repos/example/actions/runs", ".workflow_runs[]")
+
+      expect(rows).to be_nil
+      expect(error).to include("Failed to parse response from gh")
+    end
+
+    it "returns an error when gh outputs a JSON value that is not an object" do
+      status = double("status", success?: true)
+      command = ["gh", "api", "--paginate", "--jq", ".workflow_runs[]", "repos/example/actions/runs"]
+      allow(Open3).to receive(:capture3).with(*command).and_return(["null\n", "", status])
+
+      rows, error = fetch_gh_jsonl("repos/example/actions/runs", ".workflow_runs[]")
+
+      expect(rows).to be_nil
+      expect(error).to include("Unexpected response format from gh")
+    end
   end
 
   describe "#validate_release_ci_status!" do
@@ -1385,7 +1663,8 @@ RSpec.describe "release rake helpers" do
     end
 
     def stub_main_push_workflow_runs(rows, success: true)
-      objects = rows.map.with_index do |(name, run_status, conclusion), index|
+      objects = rows.map.with_index do |row, index|
+        name, run_status, conclusion, overrides = row
         {
           id: index + 1,
           name: name,
@@ -1398,7 +1677,7 @@ RSpec.describe "release rake helpers" do
           created_at: "2026-08-23T09:30:00Z",
           updated_at: "2026-08-23T09:31:00Z",
           workflow_id: index + 100
-        }
+        }.merge(overrides || {})
       end
       stub_gh_jsonl(
         "actions/runs?head_sha=#{commit_sha}&event=push&branch=main&per_page=100",
@@ -1608,6 +1887,96 @@ RSpec.describe "release rake helpers" do
       expect do
         expect { validate }.to raise_error(SystemExit)
       end.to output(/GitHub CLI is not installed/).to_stderr
+    end
+
+    it "fails closed when the commit status API errors even if required workflows passed" do
+      stub_commit_statuses([], success: false)
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/Unable to verify CI status for #{commit_sha}/).to_stderr
+    end
+
+    it "fails closed when GitHub returns invalid JSON for workflow runs" do
+      status = double("status", success?: true)
+      allow(Open3).to receive(:capture3)
+        .with("gh", "api", "--paginate", "--jq", anything, a_string_including("actions/runs"))
+        .and_return(["{invalid-json\n", "", status])
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/Unable to verify CI status for #{commit_sha}.*Failed to parse response from gh/m).to_stderr
+    end
+
+    it "fails closed when git rev-parse HEAD fails" do
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", "/repo", "rev-parse", "HEAD")
+        .and_return(["fatal: bad revision 'HEAD'\n", double("status", success?: false)])
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/Unable to determine HEAD commit for CI status validation/).to_stderr
+    end
+
+    it "fails closed when git rev-parse HEAD returns empty output" do
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", "/repo", "rev-parse", "HEAD")
+        .and_return(["\n", double("status", success?: true)])
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/Unable to determine HEAD commit for CI status validation/).to_stderr
+    end
+
+    it "fails closed when git is missing while resolving HEAD SHA" do
+      allow(Open3).to receive(:capture2e)
+        .with("git", "-C", "/repo", "rev-parse", "HEAD")
+        .and_raise(Errno::ENOENT)
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/git is not installed or not available on PATH/).to_stderr
+    end
+
+    it "ignores workflow runs for a different head SHA instead of treating them as passing" do
+      rows = successful_main_push_workflow_runs.map do |row|
+        row.first == "Node based checks" ? ["Node based checks", "completed", "success", { head_sha: "older999" }] : row
+      end
+      stub_main_push_workflow_runs(rows)
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/Missing main-push workflows for #{commit_sha}: Node based checks/).to_stderr
+    end
+
+    it "does not let a newer green run for another SHA mask a failing run on the current head" do
+      rows = successful_main_push_workflow_runs.map do |row|
+        row.first == "Ruby based checks" ? ["Ruby based checks", "completed", "failure"] : row
+      end
+      rows << ["Ruby based checks", "completed", "success", { head_sha: "other999" }]
+      stub_main_push_workflow_runs(rows)
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/Not passing \(1\):\n  - Ruby based checks \(failure\)/).to_stderr
+    end
+
+    it "ignores pull_request and non-main workflow runs even if returned for the same head SHA" do
+      rows = successful_main_push_workflow_runs.map do |row|
+        case row.first
+        when "Dummy specs"
+          ["Dummy specs", "completed", "success", { event: "pull_request" }]
+        when "Generator specs"
+          ["Generator specs", "completed", "success", { head_branch: "feature/other" }]
+        else
+          row
+        end
+      end
+      stub_main_push_workflow_runs(rows)
+
+      expect do
+        expect { validate }.to raise_error(SystemExit)
+      end.to output(/Missing main-push workflows for #{commit_sha}: Dummy specs, Generator specs/).to_stderr
     end
 
     it "releases anyway when the override argument is set" do
