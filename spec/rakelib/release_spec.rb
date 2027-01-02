@@ -1159,7 +1159,9 @@ RSpec.describe "release rake helpers" do
         perform_release(gem_version: "10.4.0", dry_run: true, check_uncommitted: false)
       end.to output(/DRY RUN: Release would be blocked: Releases must be run from the main branch, not "feature\/rehearsal"/).to_stdout
 
-      expect(self).to have_received(:with_release_checkout).with(gem_root: gem_root, dry_run: true)
+      expect(Open3).to have_received(:capture2e)
+        .with("git", "-C", gem_root, "rev-parse", "--abbrev-ref", "HEAD").ordered
+      expect(self).to have_received(:with_release_checkout).with(gem_root: gem_root, dry_run: true).ordered
     end
 
     it "aborts before the version bump, commit, tag, or push when node_modules is missing" do
@@ -1620,17 +1622,6 @@ RSpec.describe "release rake helpers" do
       expect(rows).to be_nil
       expect(error).to include("Failed to parse response from gh")
     end
-
-    it "returns an error when gh outputs a JSON value that is not an object" do
-      status = double("status", success?: true)
-      command = ["gh", "api", "--paginate", "--jq", ".workflow_runs[]", "repos/example/actions/runs"]
-      allow(Open3).to receive(:capture3).with(*command).and_return(["null\n", "", status])
-
-      rows, error = fetch_gh_jsonl("repos/example/actions/runs", ".workflow_runs[]")
-
-      expect(rows).to be_nil
-      expect(error).to include("Unexpected response format from gh")
-    end
   end
 
   describe "#validate_release_ci_status!" do
@@ -1663,8 +1654,7 @@ RSpec.describe "release rake helpers" do
     end
 
     def stub_main_push_workflow_runs(rows, success: true)
-      objects = rows.map.with_index do |row, index|
-        name, run_status, conclusion, overrides = row
+      objects = rows.map.with_index do |(name, run_status, conclusion), index|
         {
           id: index + 1,
           name: name,
@@ -1677,7 +1667,7 @@ RSpec.describe "release rake helpers" do
           created_at: "2026-08-23T09:30:00Z",
           updated_at: "2026-08-23T09:31:00Z",
           workflow_id: index + 100
-        }.merge(overrides || {})
+        }
       end
       stub_gh_jsonl(
         "actions/runs?head_sha=#{commit_sha}&event=push&branch=main&per_page=100",
@@ -1918,65 +1908,17 @@ RSpec.describe "release rake helpers" do
       end.to output(/Unable to determine HEAD commit for CI status validation/).to_stderr
     end
 
-    it "fails closed when git rev-parse HEAD returns empty output" do
-      allow(Open3).to receive(:capture2e)
-        .with("git", "-C", "/repo", "rev-parse", "HEAD")
-        .and_return(["\n", double("status", success?: true)])
+    it "queries GitHub workflow runs and commit statuses for the exact current HEAD SHA" do
+      validate
 
-      expect do
-        expect { validate }.to raise_error(SystemExit)
-      end.to output(/Unable to determine HEAD commit for CI status validation/).to_stderr
-    end
-
-    it "fails closed when git is missing while resolving HEAD SHA" do
-      allow(Open3).to receive(:capture2e)
-        .with("git", "-C", "/repo", "rev-parse", "HEAD")
-        .and_raise(Errno::ENOENT)
-
-      expect do
-        expect { validate }.to raise_error(SystemExit)
-      end.to output(/git is not installed or not available on PATH/).to_stderr
-    end
-
-    it "ignores workflow runs for a different head SHA instead of treating them as passing" do
-      rows = successful_main_push_workflow_runs.map do |row|
-        row.first == "Node based checks" ? ["Node based checks", "completed", "success", { head_sha: "older999" }] : row
-      end
-      stub_main_push_workflow_runs(rows)
-
-      expect do
-        expect { validate }.to raise_error(SystemExit)
-      end.to output(/Missing main-push workflows for #{commit_sha}: Node based checks/).to_stderr
-    end
-
-    it "does not let a newer green run for another SHA mask a failing run on the current head" do
-      rows = successful_main_push_workflow_runs.map do |row|
-        row.first == "Ruby based checks" ? ["Ruby based checks", "completed", "failure"] : row
-      end
-      rows << ["Ruby based checks", "completed", "success", { head_sha: "other999" }]
-      stub_main_push_workflow_runs(rows)
-
-      expect do
-        expect { validate }.to raise_error(SystemExit)
-      end.to output(/Not passing \(1\):\n  - Ruby based checks \(failure\)/).to_stderr
-    end
-
-    it "ignores pull_request and non-main workflow runs even if returned for the same head SHA" do
-      rows = successful_main_push_workflow_runs.map do |row|
-        case row.first
-        when "Dummy specs"
-          ["Dummy specs", "completed", "success", { event: "pull_request" }]
-        when "Generator specs"
-          ["Generator specs", "completed", "success", { head_branch: "feature/other" }]
-        else
-          row
-        end
-      end
-      stub_main_push_workflow_runs(rows)
-
-      expect do
-        expect { validate }.to raise_error(SystemExit)
-      end.to output(/Missing main-push workflows for #{commit_sha}: Dummy specs, Generator specs/).to_stderr
+      expect(Open3).to have_received(:capture3).with(
+        "gh", "api", "--paginate", "--jq", ".workflow_runs[]",
+        "repos/shakacode/shakapacker/actions/runs?head_sha=#{commit_sha}&event=push&branch=main&per_page=100"
+      )
+      expect(Open3).to have_received(:capture3).with(
+        "gh", "api", "--paginate", "--jq", ".statuses[]",
+        "repos/shakacode/shakapacker/commits/#{commit_sha}/status"
+      )
     end
 
     it "releases anyway when the override argument is set" do

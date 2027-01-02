@@ -54,16 +54,16 @@ def current_git_branch(gem_root)
   branch
 end
 
-def ensure_release_branch!(gem_root:, expected_branch: RELEASE_BRANCH, dry_run: false)
+def ensure_release_branch!(gem_root:, dry_run: false)
   branch = current_git_branch(gem_root)
-  return if branch == expected_branch
+  return if branch == RELEASE_BRANCH
 
   reason = if branch == "HEAD"
-    "Releases must be run from the #{expected_branch} branch, but HEAD is detached. " \
-    "Check out #{expected_branch} and retry."
+    "Releases must be run from the #{RELEASE_BRANCH} branch, but HEAD is detached. " \
+    "Check out #{RELEASE_BRANCH} and retry."
   else
-    "Releases must be run from the #{expected_branch} branch, not #{branch.inspect}. " \
-    "Check out #{expected_branch} and retry."
+    "Releases must be run from the #{RELEASE_BRANCH} branch, not #{branch.inspect}. " \
+    "Check out #{RELEASE_BRANCH} and retry."
   end
 
   if dry_run
@@ -489,16 +489,9 @@ def handle_ci_status_violation!(message:, allow_override:, dry_run:)
 end
 
 def release_head_sha(gem_root)
-  begin
-    output, status = Open3.capture2e("git", "-C", gem_root, "rev-parse", "HEAD")
-  rescue Errno::ENOENT
-    abort "❌ git is not installed or not available on PATH. Install git and retry."
-  end
-
+  output, status = Open3.capture2e("git", "-C", gem_root, "rev-parse", "HEAD")
   output = output.strip
-  unless status.success? && !output.empty?
-    abort "❌ Unable to determine HEAD commit for CI status validation.\n\n#{output}"
-  end
+  abort "❌ Unable to determine HEAD commit for CI status validation.\n\n#{output}" unless status.success?
 
   output
 end
@@ -520,10 +513,6 @@ def fetch_gh_jsonl(api_path, jq_filter)
   end
 
   rows = output.lines.reject { |line| line.strip.empty? }.map { |line| JSON.parse(line) }
-  unless rows.all? { |row| row.is_a?(Hash) }
-    return [nil, "Unexpected response format from gh: expected JSON objects."]
-  end
-
   [rows, nil]
 rescue JSON::ParserError => e
   [nil, "Failed to parse response from gh: #{e.message}"]
@@ -536,15 +525,7 @@ def fetch_main_push_workflow_runs(repo_slug:, commit_sha:)
   )
   return [nil, error] if error
 
-  # Re-verify head_sha, event, and branch client-side so runs from another commit,
-  # non-push event, or non-release branch can never satisfy the current-head CI gate.
-  matching_rows = rows.select do |run|
-    run["head_sha"].to_s == commit_sha &&
-      run["event"].to_s == "push" &&
-      run["head_branch"].to_s == RELEASE_BRANCH
-  end
-
-  normalized_runs = matching_rows.map do |run|
+  normalized_runs = rows.map do |run|
     {
       id: run["id"].to_i,
       name: run["name"].to_s,

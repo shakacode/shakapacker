@@ -106,9 +106,10 @@ Use override only when needed:
 - Or task arg override (`release[..., ..., true]`)
 
 `release` requires a clean checkout on `main` and aborts before pulling, prompting for
-credentials, or bumping versions if the checkout is on another branch or in a detached
-`HEAD` state. Dry runs report that a live release would be blocked while still rehearsing
-in a temporary worktree rebased onto `origin/main`.
+credentials, or bumping versions when there are uncommitted changes, when on another
+branch, or when `HEAD` is detached. Dry runs still abort on uncommitted changes, while
+reporting a non-`main` branch or detached `HEAD` and continuing the rehearsal in a
+temporary worktree rebased onto `origin/main`.
 
 `release` also refuses to publish unless GitHub CI is green for the commit being
 released (the commit at `HEAD` after `git pull --rebase`, which is the parent of the
