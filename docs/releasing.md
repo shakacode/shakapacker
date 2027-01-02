@@ -105,6 +105,12 @@ Use override only when needed:
 - `RELEASE_VERSION_POLICY_OVERRIDE=true`
 - Or task arg override (`release[..., ..., true]`)
 
+`release` requires a clean checkout on `main` and aborts before pulling, prompting for
+credentials, or bumping versions when there are uncommitted changes, when on another
+branch, or when `HEAD` is detached. Dry runs still abort on uncommitted changes, while
+reporting a non-`main` branch or detached `HEAD` and continuing the rehearsal in a
+temporary worktree rebased onto `origin/main`.
+
 `release` also refuses to publish unless GitHub CI is green for the commit being
 released (the commit at `HEAD` after `git pull --rebase`, which is the parent of the
 version-bump commit the task creates):
@@ -136,7 +142,10 @@ upstream registry outage — never to paper over a real regression:
 The `release` task automatically:
 
 1. **Validates release prerequisites**:
-   - Verifies npm authentication
+   - Confirms the checkout is on a clean `main` branch (aborts on another branch, detached
+     `HEAD`, or uncommitted changes)
+   - Verifies local Node dependencies (`node_modules`), npm authentication, and GitHub CLI
+     write access
    - Warns if CHANGELOG.md section is missing for the target version
 2. **Pulls latest changes** from the repository, then **aborts unless CI is green** for the
    resulting commit
@@ -239,6 +248,17 @@ bundle exec rake "sync_github_release[10.6.0.rc.1]"
 `sync_github_release` reads release notes from the matching `CHANGELOG.md` section and creates/updates the GitHub release for the corresponding tag.
 
 ## Troubleshooting
+
+### Release Blocked by Wrong Branch or Detached HEAD
+
+If the release aborts with `Releases must be run from the main branch`:
+
+1. Switch to `main` and ensure it is clean and up to date:
+   ```bash
+   git checkout main
+   git pull --rebase
+   ```
+2. Rerun `bundle exec rake release`.
 
 ### Release Blocked by the CI Gate
 
